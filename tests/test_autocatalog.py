@@ -91,6 +91,77 @@ class AutoCatalogTest(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertTrue(found[0]["feedVerified"])
 
+    def test_discover_dr_seuss_new_collection_without_inventing_dolls(self):
+        catalog = example_catalog()
+        p = product("LOL Surprise Loves Dr. Seuss™ Tots", "lol-dr-seuss-tots", "200")
+        collections, series, evidence = ac.discover_groups([p], catalog)
+        self.assertEqual(len(collections), 1)
+        self.assertEqual(len(series), 1)
+        self.assertEqual(collections[0]["officialCode"], "AUTO-COL-DR-SEUSS")
+        self.assertEqual(series[0]["collectionCode"], "AUTO-COL-DR-SEUSS")
+        self.assertEqual(series[0]["officialCode"], "AUTO-SER-DR-SEUSS-TOTS")
+        self.assertEqual(len(catalog["dolls"]), 713)
+        self.assertEqual(evidence[0]["family"], "TOTS")
+
+    def test_existing_harry_potter_collection_and_series_not_duplicated(self):
+        catalog = example_catalog()
+        catalog["collections"].append({"officialCode": "GM-COL-HARRY-POTTER", "name": "GM-COL-HARRY-POTTER"})
+        catalog["series"].append({"officialCode": "GM-SER-HARRY-POTTER-TOTS", "name": "GM-SER-HARRY-POTTER-TOTS"})
+        p = product("LOL Surprise Loves Harry Potter Tots", "lol-hp-tots", "111")
+        collections, series, _ = ac.discover_groups([p], catalog)
+        self.assertEqual(collections, [])
+        self.assertEqual(series, [])
+
+    def test_music_festival_headliners_is_new_series_not_duplicate_collection(self):
+        catalog = example_catalog()
+        catalog["series"].append({"officialCode": "GM-SER-MUSIC-FESTIVAL-TOTS", "name": "GM-SER-MUSIC-FESTIVAL-TOTS"})
+        p = product("LOL Surprise Music Festival Headliners Tots – Global Music Artist Dolls",
+                    "lol-music-headliners", "123")
+        collections, series, _ = ac.discover_groups([p], catalog)
+        self.assertEqual(collections, [])
+        self.assertEqual(len(series), 1)
+        self.assertEqual(series[0]["collectionCode"], "GM-COL-MUSIC-FESTIVAL")
+
+    def test_source_fallback_cannot_create_group(self):
+        p = product("LOL Surprise Loves Dr. Seuss™ Tots", verified=False)
+        collections, series, _ = ac.discover_groups([p], example_catalog())
+        self.assertEqual(collections, [])
+        self.assertEqual(series, [])
+
+    def test_category_only_release_keeps_713_original_identifiers(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from zipfile import ZipFile
+        original_root = ac.ROOT
+        catalog = example_catalog()
+        for field in ("accessories", "dollAccessories", "relations", "tags", "dollTags", "replaceImages"):
+            catalog[field] = []
+        product_row = product("LOL Surprise Loves Dr. Seuss™ Tots", "lol-dr-seuss-tots", "200")
+        collections, series, _ = ac.discover_groups([product_row], catalog)
+        identities = [d["canonicalId"] for d in catalog["dolls"]]
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                ac.ROOT = Path(tmp)
+                version = ac.publish(catalog, {"catalogVersion": "5.3.6-global-final"},
+                                     [], collections, series)
+                self.assertEqual(version, "5.3.7-global-auto")
+                manifest = json.loads((Path(tmp) / "manifest.json").read_text(encoding="utf-8"))
+                self.assertEqual(manifest["recordCount"], 713)
+                self.assertEqual(manifest["newRecords"], 0)
+                self.assertEqual(manifest["newCollections"], 1)
+                self.assertEqual(manifest["newSeries"], 1)
+                with ZipFile(Path(tmp) / manifest["packageFile"]) as zf:
+                    payload = json.loads(zf.read("catalog.json").decode("utf-8"))
+                self.assertEqual([d["canonicalId"] for d in payload["dolls"]], identities)
+                self.assertEqual(len(payload["collections"]), len(catalog["collections"]) + 1)
+                self.assertEqual(len(payload["series"]), len(catalog["series"]) + 1)
+            finally:
+                ac.ROOT = original_root
+
+    def test_no_data_means_no_release(self):
+        self.assertEqual(ac.publish(example_catalog(), {"catalogVersion": "5.3.6-global-final"}, []), "")
+
     def test_zero_products_fails_closed(self):
         with self.assertRaises(RuntimeError):
             ac.fetch_products(lambda url: b'{"products":[]}')
