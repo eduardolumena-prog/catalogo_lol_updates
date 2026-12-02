@@ -477,7 +477,9 @@ def main() -> None:
                                      "proposedSeries": new_series}))
     version = (publish(catalog, manifest, additions, new_collections, new_series)
                if args.publish else "")
-    print(json.dumps({"productsSeen": len(products), "verifiedNewDolls": len(additions),
+    print(json.dumps({"productsSeen": len(products),
+                      "verifiedJsonProducts": sum(1 for p in products if p.get("feedVerified")),
+                      "verifiedNewDolls": len(additions),
                       "reviewRequired": sum(r["status"] == "review_required" for r in reviews),
                       "newCollections": len(new_collections), "newSeries": len(new_series),
                       "publishedVersion": version or None}, ensure_ascii=False))
