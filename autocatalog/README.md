@@ -16,6 +16,27 @@ Base congelada: `5.3.6-global-final` / 713 muñecas; `main` y el
   inequívocamente. No se usa fotografía del paquete sorpresa como
   retrato de una muñeca no identificada.
 
+## F02 R01 — colección y serie detectadas automáticamente
+
+- La detección consulta también `new-series`, `l-o-l-surprise-early-release`
+  y `l-o-l-surprise-dolls` en la tienda MGA.
+- Identifica familias nuevas por títulos explícitos de productos oficiales:
+  `LOL Surprise Loves [colección] Tots`, `LOL Surprise [colección] Tots`,
+  `Baby Sisters`, `Lil Sisters`, `Tweens` y `O.M.G.`.
+- Si falta una colección o una serie se genera un identificador técnico
+  `AUTO-COL-*` / `AUTO-SER-*`. **Estos NO son códigos oficiales de MGA.**
+- Si ya existe una identidad `GM-COL-*` o `GM-SER-*` equivalente,
+  se reutiliza sin duplicarla.
+- Es válido publicar únicamente metadatos de colección/serie cuando
+  MGA confirma el producto, **sin crear muñecas ficticias**.
+- El paquete conserva las tablas completas (incluidos accesorios,
+  relaciones e imágenes previas) y el número real de muñecas puede
+  permanecer en 713 aunque se publiquen colecciones nuevas.
+- Fuentes HTML o feeds sin identificador de producto solo generan
+  avisos de revisión, nunca altas automáticas.
+- La integración aún requiere comprobar que MGA entregue su feed JSON
+  desde GitHub Actions y que el cliente Flutter acepte el paquete.
+
 ## Política de publicación
 
 El sistema **no convierte productos aleatorios en personajes**.
