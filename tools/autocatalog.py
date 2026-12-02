@@ -233,6 +233,130 @@ def reconcile(products: list[dict], catalog: dict) -> tuple[list[dict], list[dic
     return additions, reviewed
 
 
+
+# La clasificación registra colecciones/series sin inventar personajes.
+# Los códigos AUTO-* son identificadores INTERNOS, no referencias de MGA.
+_FAMILY = {
+    "tots": "TOTS", "lil sisters": "LILS", "baby sisters": "LILS",
+    "tweens": "TWEENS", "omg": "OMG", "o.m.g.": "OMG",
+}
+_COLLAB = re.compile(
+    r"^LOL Surprise(?: OMG)? Loves (?P<theme>.+?)\s+"
+    r"(?P<family>Tots|Lil Sisters|Baby Sisters|Tweens|O\.M\.G\.|OMG)"
+    r"(?=\s|[–-]|$)", re.I,
+)
+_THEMED = re.compile(
+    r"^LOL Surprise (?P<theme>[A-Za-z0-9][\w\s.&®™-]{2,60}?)\s+"
+    r"(?P<family>Tots|Lil Sisters|Baby Sisters|Tweens|O\.M\.G\.|OMG)"
+    r"(?=\s|[–-]|$)", re.I,
+)
+
+
+def taxonomy_from_title(title: str) -> tuple[str, str, str] | None:
+    """Returns (collection label, series label, family) only for explicit titles.
+
+    This does NOT establish the identity of a surprise/blind-boxed doll.
+    """
+    if REJECT.search(title) or len(title) > 240:
+        return None
+    match = _COLLAB.match(title)
+    if match:
+        theme = clean_name(match.group("theme"))
+        if not theme or len(theme) > 60:
+            return None
+        label = f"Loves {theme}"
+        return (theme, f"{label} {match.group('family')}",
+                _FAMILY[match.group("family").casefold()])
+    match = _THEMED.match(title)
+    if not match:
+        return None
+    theme = clean_name(match.group("theme"))
+    if not theme or theme.casefold().startswith(("loves ", "omg ", "o.m.g. ")):
+        return None
+    collection = "Music Festival" if theme.casefold().startswith("music festival") else theme
+    return (collection, f"{theme} {match.group('family')}",
+            _FAMILY[match.group("family").casefold()])
+
+
+def _series_key(value: str) -> str:
+    """Normalize public family aliases, without claiming an official code."""
+    result = normalized(value).replace("-baby-sisters", "-lils")
+    return result.replace("-lil-sisters", "-lils").replace("-o-m-g", "-omg")
+
+
+def discover_groups(products: list[dict], catalog: dict) -> tuple[list[dict], list[dict], list[dict]]:
+    """Find catalog group metadata from verified MGA products.
+
+    Internal codes are deterministic. Existing GM-* identities always win.
+    Ambiguous product titles stay in the review queue.
+    """
+    current_collections = catalog.get("collections")
+    current_series = catalog.get("series")
+    if not isinstance(current_collections, list) or not isinstance(current_series, list):
+        raise ValueError("Master collections/series arrays missing")
+    col_aliases: dict[str, str] = {}
+    col_codes = set()
+    for row in current_collections:
+        code = str(row.get("officialCode") or "")
+        col_codes.add(code)
+        slug = code.split("-COL-", 1)[-1] if "-COL-" in code else code
+        for alias in (normalized(slug), normalized(row.get("name") or "")):
+            if alias:
+                col_aliases.setdefault(alias, code)
+
+    series_keys = set()
+    series_codes = set()
+    for row in current_series:
+        code = str(row.get("officialCode") or "")
+        series_codes.add(code)
+        slug = code.split("-SER-", 1)[-1] if "-SER-" in code else code
+        series_keys.add(_series_key(slug))
+        series_keys.add(_series_key(row.get("name") or ""))
+
+    new_collections: list[dict] = []
+    new_series: list[dict] = []
+    findings: list[dict] = []
+    for item in products:
+        title = str(item.get("title") or "")
+        evidence = taxonomy_from_title(title)
+        if not evidence or not item.get("feedVerified") or not item.get("productId"):
+            continue
+        collection_name, series_name, family = evidence
+        col_slug = normalized(collection_name)
+        series_slug = _series_key(series_name)
+        if not col_slug or not series_slug:
+            continue
+        # Generated technical codes never impersonate manufacturer codes.
+        col_code = col_aliases.get(col_slug, f"AUTO-COL-{col_slug.upper()}")
+        if col_code not in col_codes:
+            new_collections.append({
+                "officialCode": col_code,
+                "name": f"L.O.L. Surprise! {collection_name}",
+                "description": "", "isActive": True, "releaseYear": None,
+                "metadata": {"identifierKind": "ELM_INTERNAL", "evidenceSource": item["url"],
+                             "verification": "OFFICIAL_PRODUCT_CATEGORY"},
+            })
+            col_codes.add(col_code)
+            col_aliases[col_slug] = col_code
+
+        series_code = f"AUTO-SER-{series_slug.upper()}"
+        if series_slug not in series_keys and series_code not in series_codes:
+            new_series.append({
+                "officialCode": series_code, "collectionCode": col_code,
+                "name": f"L.O.L. Surprise! {series_name}", "description": "",
+                "isActive": True, "releaseYear": None,
+                "metadata": {"identifierKind": "ELM_INTERNAL", "family": family,
+                             "evidenceSource": item["url"],
+                             "verification": "OFFICIAL_PRODUCT_CATEGORY"},
+            })
+            series_codes.add(series_code)
+            series_keys.add(series_slug)
+        findings.append({"productUrl": item["url"], "collection": collection_name,
+                         "series": series_name, "family": family,
+                         "collectionCode": col_code, "seriesKey": series_slug})
+    return new_collections, new_series, findings
+
+
 def next_version(previous: str) -> str:
     match = re.match(r"^(\d+)\.(\d+)\.(\d+)", previous)
     if not match:
@@ -241,8 +365,12 @@ def next_version(previous: str) -> str:
     return f"{major}.{minor}.{patch + 1}-global-auto"
 
 
-def publish(catalog: dict, manifest: dict, new_dolls: list[dict]) -> str:
-    if not new_dolls:
+def publish(catalog: dict, manifest: dict, new_dolls: list[dict],
+            new_collections: list[dict] | None = None,
+            new_series: list[dict] | None = None) -> str:
+    new_collections = new_collections or []
+    new_series = new_series or []
+    if not (new_dolls or new_collections or new_series):
         return ""
     previous_count = len(catalog["dolls"])
     previous_ids = {d["canonicalId"] for d in catalog["dolls"]}
@@ -250,10 +378,24 @@ def publish(catalog: dict, manifest: dict, new_dolls: list[dict]) -> str:
         raise ValueError("Refusing duplicate identity")
     payload = copy.deepcopy(catalog)
     version = next_version(manifest["catalogVersion"])
+    old_col_codes = {c["officialCode"] for c in catalog["collections"]}
+    old_series_codes = {s["officialCode"] for s in catalog["series"]}
+    proposed_col_codes = [c["officialCode"] for c in new_collections]
+    proposed_series_codes = [s["officialCode"] for s in new_series]
+    if (len(proposed_col_codes) != len(set(proposed_col_codes))
+        or len(proposed_series_codes) != len(set(proposed_series_codes))
+        or old_col_codes.intersection(proposed_col_codes)
+        or old_series_codes.intersection(proposed_series_codes)):
+        raise ValueError("Duplicate catalog group identifiers")
+    valid_col_codes = old_col_codes.union(proposed_col_codes)
+    if any(s.get("collectionCode") not in valid_col_codes for s in new_series):
+        raise ValueError("Orphan new series: collection missing")
+    payload["collections"].extend(new_collections)
+    payload["series"].extend(new_series)
     payload["dolls"].extend(new_dolls)
     payload.update({"format": FORMAT, "schemaVersion": 2, "catalogVersion": version,
                     "publishedAt": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
-                    "notes": f"AutoCatalog: {len(new_dolls)} newly verified individual dolls."})
+                    "notes": f"AutoCatalog: {len(new_dolls)} dolls, {len(new_collections)} collections and {len(new_series)} series."})
     ids = [d["canonicalId"] for d in payload["dolls"]]
     if len(set(ids)) != len(ids) or len(ids) < previous_count:
         raise ValueError("Refusing identity corruption")
@@ -283,7 +425,8 @@ def publish(catalog: dict, manifest: dict, new_dolls: list[dict]) -> str:
         "downloadUrl": root_url + package_path, "packageFile": package_path,
         "packageUrl": root_url + package_path, "zipUrl": root_url + package_path,
         "format": FORMAT, "schemaVersion": 2, "sha256": package_hash,
-        "newRecords": len(new_dolls), "recordCount": len(payload["dolls"]),
+        "newRecords": len(new_dolls), "newCollections": len(new_collections),
+        "newSeries": len(new_series), "recordCount": len(payload["dolls"]),
         "publishedAt": payload["publishedAt"], "notes": payload["notes"],
         "metadata": {"generatedBy": "ELM_AUTOCATALOG", "dollCount": len(payload["dolls"]),
                      "canonicalIdCount": len(ids), "catalogJsonSha256": catalog_hash},
@@ -308,12 +451,18 @@ def main() -> None:
         raise ValueError("Manifest count differs from certified source")
     products = fetch_products()
     additions, reviews = reconcile(products, catalog)
+    new_collections, new_series, group_evidence = discover_groups(products, catalog)
     OUT_CANDIDATES.parent.mkdir(parents=True, exist_ok=True)
     OUT_CANDIDATES.write_bytes(dump({"source": SOURCE_BASE, "productCount": len(products),
-                                     "candidates": [r for r in reviews if r["status"] != "existing"]}))
-    version = publish(catalog, manifest, additions) if args.publish else ""
+                                     "candidates": [r for r in reviews if r["status"] != "existing"],
+                                     "taxonomyEvidence": group_evidence,
+                                     "proposedCollections": new_collections,
+                                     "proposedSeries": new_series}))
+    version = (publish(catalog, manifest, additions, new_collections, new_series)
+               if args.publish else "")
     print(json.dumps({"productsSeen": len(products), "verifiedNewDolls": len(additions),
                       "reviewRequired": sum(r["status"] == "review_required" for r in reviews),
+                      "newCollections": len(new_collections), "newSeries": len(new_series),
                       "publishedVersion": version or None}, ensure_ascii=False))
 
 
