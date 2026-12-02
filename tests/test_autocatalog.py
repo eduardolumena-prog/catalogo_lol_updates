@@ -162,6 +162,48 @@ class AutoCatalogTest(unittest.TestCase):
     def test_no_data_means_no_release(self):
         self.assertEqual(ac.publish(example_catalog(), {"catalogVersion": "5.3.6-global-final"}, []), "")
 
+    def test_packshot_is_not_assumed_individual_portrait(self):
+        p = product("LOL Surprise OMG Music Festival Featuring Tyla – Fashion Doll")
+        p["image"] = "https://shop.mgae.com/cdn/shop/files/249719-packaging.jpg"
+        dolls, _ = ac.reconcile([p], example_catalog())
+        self.assertEqual(len(dolls), 1)
+        self.assertEqual(dolls[0]["officialImage"], "")
+        self.assertTrue(dolls[0]["metadata"]["productImageCandidate"].startswith("https://"))
+
+    def test_named_official_individual_image_is_permitted(self):
+        self.assertEqual(
+            ac.verified_individual_image(
+                "https://shop.mgae.com/cdn/shop/files/Kuromi_doll_front.png",
+                "Kuromi",
+            ),
+            "https://shop.mgae.com/cdn/shop/files/Kuromi_doll_front.png",
+        )
+        self.assertEqual(
+            ac.verified_individual_image(
+                "https://shop.mgae.com/cdn/shop/files/MGA_logo.png",
+                "Kuromi",
+            ),
+            "",
+        )
+
+    def test_unknown_product_redirect_is_never_accepted(self):
+        from unittest.mock import patch
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, exc_type, exc, tb): return None
+            def geturl(self): return "https://untrusted.example/not-mga"
+            def read(self, n): return b'{"products":[]}'
+        with patch.object(ac, "urlopen", return_value=Response()):
+            with self.assertRaises(ValueError):
+                ac.get_bytes("https://shop.mgae.com/collections/new-series/products.json")
+
+    def test_dedupe_new_groups_across_repeat_product_titles(self):
+        p1 = product("LOL Surprise Loves Dr. Seuss™ Tots", "lol-dr-seuss-tots", "200")
+        p2 = product("LOL Surprise Loves Dr. Seuss Tots", "lol-dr-seuss-new-box", "201")
+        collections, series, _ = ac.discover_groups([p1, p2], example_catalog())
+        self.assertEqual(len(collections), 1)
+        self.assertEqual(len(series), 1)
+
     def test_zero_products_fails_closed(self):
         with self.assertRaises(RuntimeError):
             ac.fetch_products(lambda url: b'{"products":[]}')
