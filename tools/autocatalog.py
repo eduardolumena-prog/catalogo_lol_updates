@@ -294,11 +294,25 @@ def taxonomy_from_title(title: str) -> tuple[str, str, str] | None:
             _FAMILY[match.group("family").casefold()])
 
 
+# Curated equivalences of names observed in the stable certified catalog.
+# Do not use fuzzy matching to create or merge canonical IDs automatically.
+COLLECTION_ALIASES = {
+    "spongebob-squarepants": "spongebob",
+    "powerpuff-girls": "powerpuff",
+}
+SERIES_ALIASES = {
+    "spongebob-squarepants-tots": "spongebob-tots",
+    "powerpuff-girls-tots": "powerpuff-tots",
+    "magic-flyers-fairies-tots": "magic-flyers-fairies",
+}
+
+
 def _series_key(value: str) -> str:
-    """Normalize public family aliases, without claiming an official code."""
+    """Normalize proven family and series aliases, preserving old IDs."""
     result = normalized(value).replace("-baby-sisters", "-lils")
     result = result.replace("-lil-sisters", "-lils").replace("-o-m-g", "-omg")
-    return result.removeprefix("loves-")
+    result = result.removeprefix("loves-")
+    return SERIES_ALIASES.get(result, result)
 
 
 def discover_groups(products: list[dict], catalog: dict) -> tuple[list[dict], list[dict], list[dict]]:
@@ -339,7 +353,8 @@ def discover_groups(products: list[dict], catalog: dict) -> tuple[list[dict], li
         if not evidence or not item.get("feedVerified") or not item.get("productId"):
             continue
         collection_name, series_name, family = evidence
-        col_slug = normalized(collection_name)
+        original_slug = normalized(collection_name)
+        col_slug = COLLECTION_ALIASES.get(original_slug, original_slug)
         series_slug = _series_key(series_name)
         if not col_slug or not series_slug:
             continue
