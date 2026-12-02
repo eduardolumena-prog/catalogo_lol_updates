@@ -74,6 +74,23 @@ python tools/autocatalog.py --publish
   después de su integración en `main`**. No se ha ejecutado.
 - GitHub commit/bot publica solo el paquete validado y candidatos.
 
+## F02 R02 — validación y protección de imágenes
+
+- Se añadieron pruebas de regresión para redirecciones de dominio,
+  fotografías ambiguas y duplicación de grupos; total actual: 19 casos.
+- Si la descarga oficial redirige fuera de `https://shop.mgae.com`,
+  la operación es rechazada.
+- El producto oficial puede aportar una imagen candidata, pero no se
+  marca como retrato de muñeca cuando el nombre individual no está
+  presente en el archivo. La candidata queda en metadatos para auditoría.
+- El programa independiente de validación para Windows comprueba el
+  SHA-256 del catálogo productivo, la unicidad de las 713 identidades,
+  la compilación Python y la suite `unittest`; opcionalmente consulta
+  MGA en modo de solo lectura.
+- No se ha ejecutado un workflow GitHub Actions ni una compilación APK.
+- **Bloqueos pendientes:** ejecución real de los 19 tests, conectividad
+  real al feed JSON de MGA, validación de rollback y APK física.
+
 ## Límites de automatización
 
 - Necesita acceso HTTPS estable a las fuentes oficiales y permisos de
