@@ -204,6 +204,36 @@ class AutoCatalogTest(unittest.TestCase):
         self.assertEqual(len(collections), 1)
         self.assertEqual(len(series), 1)
 
+    def test_known_character_aliases_reuse_original_collections(self):
+        catalog = example_catalog()
+        catalog["collections"].extend([
+            {"officialCode": "GM-COL-SPONGEBOB", "name": "GM-COL-SPONGEBOB"},
+            {"officialCode": "GM-COL-POWERPUFF", "name": "GM-COL-POWERPUFF"},
+        ])
+        catalog["series"].extend([
+            {"officialCode": "GM-SER-SPONGEBOB-TOTS", "name": "GM-SER-SPONGEBOB-TOTS"},
+            {"officialCode": "GM-SER-POWERPUFF-OMG", "name": "GM-SER-POWERPUFF-OMG"},
+        ])
+        products = [
+            product("LOL Surprise Loves SpongeBob SquarePants Tots", "lol-sponge", "991"),
+            product("LOL Surprise Loves Powerpuff Girls Tots", "lol-powerpuff", "992"),
+        ]
+        new_collections, new_series, evidence = ac.discover_groups(products, catalog)
+        self.assertEqual(new_collections, [])
+        self.assertEqual([s["officialCode"] for s in new_series],
+                         ["AUTO-SER-POWERPUFF-TOTS"])
+        self.assertEqual([e["collectionCode"] for e in evidence],
+                         ["GM-COL-SPONGEBOB", "GM-COL-POWERPUFF"])
+
+    def test_magic_flyers_tots_reuses_existing_generic_series(self):
+        catalog = example_catalog()
+        catalog["collections"].append({"officialCode": "GM-COL-MAGIC-FLYERS-FAIRIES"})
+        catalog["series"].append({"officialCode": "GM-SER-MAGIC-FLYERS-FAIRIES"})
+        product_row = product("LOL Surprise Magic Flyers Fairies Tots", "lol-flyers", "993")
+        new_collections, new_series, _ = ac.discover_groups([product_row], catalog)
+        self.assertEqual(new_collections, [])
+        self.assertEqual(new_series, [])
+
     def test_zero_products_fails_closed(self):
         with self.assertRaises(RuntimeError):
             ac.fetch_products(lambda url: b'{"products":[]}')
