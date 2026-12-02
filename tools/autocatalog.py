@@ -76,6 +76,9 @@ def get_bytes(url: str) -> bytes:
         raise ValueError("Only the official MGA shop is permitted")
     req = Request(url, headers={"User-Agent": "ELM-AutoCatalog/1.0 (catalogue metadata)", "Accept": "application/json,text/html"})
     with urlopen(req, timeout=20) as response:
+        redirected = urlparse(response.geturl())
+        if redirected.scheme != "https" or redirected.hostname != HOST:
+            raise ValueError("Official source redirected to an untrusted domain")
         blob = response.read(MAX_BYTES + 1)
     if len(blob) > MAX_BYTES:
         raise ValueError("Response exceeded size limit")
@@ -186,6 +189,16 @@ def safe_image(url: str) -> str:
     return url
 
 
+def verified_individual_image(url: str, doll_name: str) -> str:
+    """Fail closed: product packshots are not assumed to be a doll portrait."""
+    trusted = safe_image(url)
+    if not trusted:
+        return ""
+    basename = normalized(urlparse(trusted).path.rsplit("/", 1)[-1])
+    token = normalized(doll_name)
+    return trusted if len(token) >= 4 and token in basename else ""
+
+
 def reconcile(products: list[dict], catalog: dict) -> tuple[list[dict], list[dict]]:
     dolls = catalog.get("dolls")
     if not isinstance(dolls, list) or len(dolls) < 713:
@@ -218,11 +231,13 @@ def reconcile(products: list[dict], catalog: dict) -> tuple[list[dict], list[dic
                         "collectionCode": col, "seriesCode": series, "releaseYear": None,
                         "rarity": None, "club": None, "recordType": "doll",
                         "manufacturerSku": p["sku"] or None,
-                        "officialImage": safe_image(p["image"]),
+                        "officialImage": verified_individual_image(p["image"], name),
                         "sourceRef": p["url"],
                         "origin": "official-mga-autocatalog",
                         "metadata": {"productTitle": p["title"], "productId": p["productId"],
                                      "verifiedSource": "MGA_OFFICIAL_SHOP_PRODUCT_FEED",
+                                     "productImageCandidate": safe_image(p["image"]),
+                                     "imageAttributionPolicy": "MATCH_DOLL_NAME_IN_FILENAME_ONLY",
                                      "officialCodeStatus": "not-published-by-manufacturer"},
                     }
                     additions.append(row)
