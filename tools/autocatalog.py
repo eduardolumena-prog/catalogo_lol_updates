@@ -22,7 +22,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "shop.mgae.com"
-COLLECTIONS = ("new-l-o-l-surprise", "l-o-l-surprise")
+COLLECTIONS = ("new-l-o-l-surprise", "l-o-l-surprise", "new-series",
+               "l-o-l-surprise-early-release", "l-o-l-surprise-dolls")
 FORMAT = "lol-catalog-update-v1"
 MAX_PAGES = 4
 MAX_BYTES = 4_000_000
@@ -281,7 +282,8 @@ def taxonomy_from_title(title: str) -> tuple[str, str, str] | None:
 def _series_key(value: str) -> str:
     """Normalize public family aliases, without claiming an official code."""
     result = normalized(value).replace("-baby-sisters", "-lils")
-    return result.replace("-lil-sisters", "-lils").replace("-o-m-g", "-omg")
+    result = result.replace("-lil-sisters", "-lils").replace("-o-m-g", "-omg")
+    return result.removeprefix("loves-")
 
 
 def discover_groups(products: list[dict], catalog: dict) -> tuple[list[dict], list[dict], list[dict]]:
@@ -331,7 +333,7 @@ def discover_groups(products: list[dict], catalog: dict) -> tuple[list[dict], li
         if col_code not in col_codes:
             new_collections.append({
                 "officialCode": col_code,
-                "name": f"L.O.L. Surprise! {collection_name}",
+                "name": f"L.O.L. Surprise! {'Loves ' if series_name.startswith('Loves ') else ''}{collection_name}",
                 "description": "", "isActive": True, "releaseYear": None,
                 "metadata": {"identifierKind": "ELM_INTERNAL", "evidenceSource": item["url"],
                              "verification": "OFFICIAL_PRODUCT_CATEGORY"},
